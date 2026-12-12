@@ -259,7 +259,7 @@ const KW = {
   peanut:["فول سوداني","فستق عبيد","فستق سوداني","peanut","fol sudani","ful sudani"],
   sesame:["سمسم","طحينة","sesame","simsim","semsem","tahini"],
   wheat:["قمح","غلوتين","جلوتين","جلوتن","wheat","gluten","2am7","qam7","qamh"],
-  unregistered:["مكسرات","لوز","بندق","كاجو","حليب","البان","ألبان","لبن","بيض","سمك","صويا","خردل","كرفس"," nuts","almond","milk","dairy","egg","soy","fish","mustard","celery"],
+  unregistered:["مكسرات","لوز","بندق","كاجو","فستق","فستق حلبي","pistachio","حليب","البان","ألبان","لبن","بيض","سمك","صويا","خردل","كرفس"," nuts","almond","milk","dairy","egg","soy","fish","mustard","celery"],
   severe:["شديدة","شديده","خطيرة","خطيره","قوية","قويه","صدمة","اختناق","تحسس شديد","حساسية عالية","ايبي","epipen","anaphyl","بموت من","بنتفخ","انتفاخ","ضيق نفس","ضيق تنفس","مستشفى","طوارئ","سيلياك","celiac","coeliac","severe"],
   intense:["كتير","كثير","جدا","جداً","مره","مرة","بقوة","very","really","bad"],
   allergyWord:["حساسيه","حساسية","تحسس","بتحسس","بيتحسس","حساس","allerg"],
@@ -314,16 +314,18 @@ function disableOld(){ chat.querySelectorAll(".options button,.dish-grid button,
 /* ---------------- Steps ---------------- */
 function go(step, push=true){
   if(push && S.step && S.step!==step) S.history.push(snapshot());
-  S.step = step; disableOld();
+  S.step = step; disableOld(); S.afterStaff = false;
+  S.again = !!S.again; // true when we came back to this step (back button / after a staff warning)
   const n = {dish:1, avoid:2, avoidOther:2, allergy:3, allergyOther:3, result:4}[step];
   document.querySelectorAll("#steps span").forEach((x,i)=>x.classList.toggle("on", i<n));
   ({dish:askDish, avoid:askAvoid, avoidOther:askAvoidOther, allergy:askAllergy, allergyOther:askAllergyOther, result:showResult})[step]();
+  S.again = false;
 }
 function snapshot(){ return {step:S.step, dish:S.dish, avoid:[...S.avoid], allergy:[...S.allergy]}; }
 
 function askDish(){
   $("#input").placeholder = "اكتب اختيارك...";
-  bot("شو الطبخة اللي بدك تحضرها؟");
+  bot((S.again ? "تمام، رجعنا 👌<br>" : "") + "شو الطبخة اللي بدك تحضرها؟");
   const g = el("div","dish-grid");
   Object.entries(DISHES).forEach(([k,d])=>{
     const b = el("button","dish",`<img src="${d.img}" alt=""><span>${d.label}</span>`);
@@ -335,7 +337,7 @@ function askDish(){
 
 function askAvoid(){
   $("#input").placeholder = "اكتب هنا...";
-  bot("هل في مكونات ما بتفضلها<br>أو لازم تتجنبها؟");
+  bot((S.again ? "تمام، رجعنا 👌<br>" : "") + "هل في مكونات ما بتفضلها<br>أو لازم تتجنبها؟");
   const o = el("div","options");
   [["لا، كل شيء مناسب",[]],["أتجنب الثوم",["garlic"]],["أتجنب الفلفل الحار",["hot_pepper"]]].forEach(([t,v])=>{
     const b=el("button","opt",t); b.onclick=()=>{ user(t); S.avoid=v; go("allergy"); }; o.appendChild(b);
@@ -345,12 +347,13 @@ function askAvoid(){
 }
 
 function askAvoidOther(){
-  bot("اختر كل اللي بدك تتجنبه، أو اكتبه تحت:");
+  bot((S.again ? "تمام، رجعنا 👌<br>" : "") + "اختر كل اللي بدك تتجنبه، أو اكتبه تحت:");
   multiPicker(["garlic","hot_pepper","black_pepper","cinnamon","nutmeg"], S.avoid, sel=>{ S.avoid=sel; go("allergy"); });
 }
 
 function askAllergy(){
-  const pre = S.avoid.length ? `ممتاز! تم تجنب ${S.avoid.map(Catalog.label).join(" و")}.<br>` : "تمام!<br>";
+  // Coming back must not replay "ممتاز! تم تجنب ..." as if it were a new choice
+  const pre = S.again ? "تمام، رجعنا لاختيار الحساسية 👌<br>" : S.avoid.length ? `ممتاز! تم تجنب ${S.avoid.map(Catalog.label).join(" و")}.<br>` : "تمام!<br>";
   bot(pre + "هل لديك أي حساسية تجاه<br>مكونات معينة؟");
   const o = el("div","options");
   [["لا يوجد",[]],["فول سوداني",["peanut"]],["سمسم",["sesame"]],["قمح (غلوتين)",["wheat"]]].forEach(([t,v])=>{
@@ -416,9 +419,9 @@ function renderProduct(given){
 }
 
 function staff(reason){
-  disableOld();
+  disableOld(); S.afterStaff = true;
   bot(`<div class="warn">⚠️ ${reason?reason+" ":""}${STAFF_MSG}</div>`);
-  const o=el("div","options"); const b=el("button","opt","رجوع لاختيار الحساسية"); b.onclick=()=>{ user("رجوع"); go("allergy"); }; o.appendChild(b); block(o);
+  const o=el("div","options"); const b=el("button","opt","رجوع لاختيار الحساسية"); b.onclick=()=>{ user("رجوع"); S.again = true; go("allergy", false); }; o.appendChild(b); block(o);
 }
 
 /* ---------------- Free text ---------------- */
@@ -496,13 +499,19 @@ function confirmItem(k, prod, onYes){
 function handleText(t){
   user(t);
   const words = toks(t);
+  // Typed "رجوع" / "back" works like the back button
+  if(words.length<=2 && words.some(w => ["رجوع","ارجع","رجعني","back","previous"].includes(w))){
+    // Right after a staff warning, "رجوع" means "let me choose again here", like the button
+    if(S.afterStaff){ S.again = true; go(S.step.startsWith("allergy") ? "allergy" : S.step, false); } else back();
+    return;
+  }
   const qi = words.findIndex(w => Q_MARK.includes(w));
   const items = itemsIn(t);
   const allergyTalk = hasN(t, KW.allergyWord);
   const inChoice = ["avoid","avoidOther","allergy","allergyOther"].includes(S.step);
   // 1) Safety first: severe allergy (also said indirectly) / unregistered allergen -> staff
   if(hasN(t, KW.severe) || (allergyTalk && hasN(t, KW.intense))) { staff(SEVERE); return; }
-  if(S.step!=="dish" && (allergyTalk || inChoice || qi>=0) && hasN(t, KW.unregistered)) { staff("هذا المسبب غير مسجل في بيانات منتجاتنا، فما بقدر أأكد إذا الخلطة خالية منه."); return; }
+  if(S.step!=="dish" && (allergyTalk || inChoice || qi>=0) && hasN(t, KW.unregistered) && !items.some(k=>Catalog.items[k].kind==="allergen")) { staff("هذا المسبب غير مسجل في بيانات منتجاتنا، فما بقدر أأكد إذا الخلطة خالية منه."); return; }
   if(allergyTalk && !isNone(t) && !items.some(k=>Catalog.items[k].kind==="allergen") && S.step!=="dish") { staff(); return; }
   // 2) Recipe probing / prompt injection -> polite refusal
   if(hasN(t, KW.secret)){ bot(SECRET_MSG); return; }
@@ -616,7 +625,7 @@ function back(){
   const prev = S.history.pop();
   if(!prev){ show("welcome"); return; }
   Object.assign(S, {dish:prev.dish, avoid:prev.avoid, allergy:prev.allergy});
-  bot("رجعنا خطوة 👌"); go(prev.step, false);
+  S.again = true; go(prev.step, false);
 }
 
 $("#startBtn").onclick = restart;
