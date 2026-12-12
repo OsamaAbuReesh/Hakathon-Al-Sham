@@ -55,7 +55,7 @@ body{font-family:"Tajawal","Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif
 @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .bot-ava{width:44px;height:44px;flex:none;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 3px 8px rgba(70,35,15,.15)}
 .bot-ava svg{width:30px;height:30px}
-.bubble{background:var(--card);border-radius:18px;padding:12px 16px;font-size:16px;line-height:1.75;box-shadow:0 3px 10px rgba(70,35,15,.08);max-width:80%}
+.bubble{overflow-wrap:anywhere;background:var(--card);border-radius:18px;padding:12px 16px;font-size:16px;line-height:1.75;box-shadow:0 3px 10px rgba(70,35,15,.08);max-width:80%}
 .msg.user{justify-content:flex-start;flex-direction:row-reverse}
 .msg.user .bubble{background:var(--brown);color:#fff;border-radius:18px 18px 4px 18px}
 .typing{display:flex;gap:5px;padding:16px 18px}
@@ -206,8 +206,9 @@ const Catalog = (function () {
     // Only products that are in stock, fit the dish, and are "free" for every item to avoid
     // safe: fits dish and is "free" of everything to avoid.
     // riskOnly: allergens blocked ONLY by cross-contact risk (needs a warning + staff)
+    available(){ return raw.filter(p => p.in_stock).map(p => p.name); },
     recommend(dish, avoid){
-      const base = raw.filter(p => p.in_stock && p.dishes.includes(dish));
+      const base = raw.filter(p => p.in_stock && (!dish || p.dishes.includes(dish)));
       const safe = base.filter(p => avoid.every(k => verdict(p,k)==="free")).map(publicCard);
       const riskOnly = safe.length ? [] : [...new Set(base.flatMap(p => {
         const v = avoid.map(k => [k, verdict(p,k)]);
@@ -238,23 +239,53 @@ const DISH_SHORT = {chicken:"الدجاج", meat:"اللحوم", rice:"الأر�
 const STAFF_MSG = "لسلامتك، رجاءً تأكد من موظف المحل قبل الشراء، وهو بيقدر يراجع معك بطاقة المنتج وطريقة التحضير.";
 const SEVERE = "الحساسية الشديدة تحتاج تأكيد مباشر من الموظف.";
 const CUSTOM_MSG = "ممكن نعمل لك خلطة خاصة 🌿 تواصل مع الموظف وهو بيرتبها لك.";
-const MAX_FREE_Q = 6; // free-text questions per session, to stop guessing the recipe item by item
+const MAX_FREE_Q = 6; // free yes/no answers per session, to stop guessing the recipe item by item
+const HEALTH_MSG = "ما بقدر أعطي نصيحة صحية 🙏 للحمل أو السكري أو الضغط أو الأطفال، استشر طبيبك. أنا بقدر أقلك بس إذا الخلطة بتحتوي على مكوّن معيّن حسب المكونات المسجلة.";
+const SHOP_MSGS = ["هذا سؤال عن المحل نفسه، موظف المحل بيجاوبك عليه 🙂 أنا مختص بالخلطات ومكوناتها المسجلة.","للتوصيل والدوام والدفع وغيرها، اسأل موظف المحل مباشرة."];
 const freeUsed = () => +(sessionStorage.getItem("freeQ")||0);
 const SECRET_MSG = "تركيبة خلطاتنا ونسبها سرّ المحل 🤫 بس بقدر أطمّنك: اسألني عن أي مكوّن أو مسبب حساسية بدك تتجنبه، وأنا بقلك إذا الخلطة بتحتوي عليه أو لا.";
 
 /* ---------------- Keyword understanding (no AI, simple and predictable) ---------------- */
 const KW = {
-  chicken:["دجاج","جاج","فراخ","مسخن"], meat:["لحم","لحوم","كفتة","كباب","ستيك"], rice:["رز","أرز","كبسة","مقلوبة","منسف"], salads:["سلطة","سلطات","مقبلات","فتوش","تبولة"],
-  garlic:["ثوم","توم"], hot_pepper:["حار","شطة","فلفل احمر","فلفل أحمر"], black_pepper:["فلفل اسود","فلفل أسود","الفلفل الأسود","بهار اسود"], cinnamon:["قرفة"], nutmeg:["جوزة","جوز الطيب","جوزة الطيب"],
-  peanut:["فول سوداني","فستق عبيد"], sesame:["سمسم","طحينة"], wheat:["قمح","غلوتين","جلوتين","جلوتن"],
-  unregistered:["مكسرات","لوز","بندق","كاجو","حليب","البان","ألبان","لبن","بيض","سمك","صويا","خردل","كرفس"],
-  severe:["شديدة","شديده","خطيرة","خطيره","قوية","صدمة","اختناق","تحسس شديد","حساسية عالية","ايبي","epipen"],
-  secret:["مكونات","مكوّنات","مقادير","نسب","نسبة","وصفة","تركيبة","تركيبه","شو فيها","شو بتحتوي","ايش فيها","إيش فيها","شو حاطين","طريقة التحضير","سر الخلطة"]
+  chicken:["دجاج","جاج","فراخ","مسخن","شيش","طاووق","تاووق","زنجر","chicken","djaj","dajaj"],
+  meat:["لحم","لحوم","كفتة","كباب","ستيك","مشاوي","مشوي","خروف","عجل","meat","beef","lamb","steak","kebab","la7m"],
+  rice:["رز","أرز","كبسة","مقلوبة","منسف","مندي","برياني","مجدرة","مفتول","rice","ruz","riz","kabsa","maqluba"],
+  salads:["سلطة","سلطات","مقبلات","فتوش","تبولة","متبل","salad","salata"],
+  garlic:["ثوم","توم","garlic","thoom","toom","thom","tom "],
+  hot_pepper:["حار","شطة","فلفل احمر","فلفل أحمر","حراق","spicy","chili","chilli","hot pepper","red pepper","7ar"],
+  black_pepper:["فلفل اسود","فلفل أسود","الفلفل الأسود","بهار اسود","black pepper"],
+  cinnamon:["قرفة","cinnamon","2erfe","qerfe"],
+  nutmeg:["جوزة","جوز الطيب","جوزة الطيب","nutmeg"],
+  peanut:["فول سوداني","فستق عبيد","فستق سوداني","peanut","fol sudani","ful sudani"],
+  sesame:["سمسم","طحينة","sesame","simsim","semsem","tahini"],
+  wheat:["قمح","غلوتين","جلوتين","جلوتن","wheat","gluten","2am7","qam7","qamh"],
+  unregistered:["مكسرات","لوز","بندق","كاجو","حليب","البان","ألبان","لبن","بيض","سمك","صويا","خردل","كرفس"," nuts","almond","milk","dairy","egg","soy","fish","mustard","celery"],
+  severe:["شديدة","شديده","خطيرة","خطيره","قوية","قويه","صدمة","اختناق","تحسس شديد","حساسية عالية","ايبي","epipen","anaphyl","بموت من","بنتفخ","انتفاخ","ضيق نفس","ضيق تنفس","مستشفى","طوارئ","سيلياك","celiac","coeliac","severe"],
+  intense:["كتير","كثير","جدا","جداً","مره","مرة","بقوة","very","really","bad"],
+  allergyWord:["حساسيه","حساسية","تحسس","بتحسس","بيتحسس","حساس","allerg"],
+  secret:["مكونات","مكوّنات","مقادير","نسب","نسبة","وصفة","تركيبة","تركيبه","شو فيها","شو بتحتوي","ايش فيها","إيش فيها","شو حاطين","طريقة التحضير","سر الخلطة","شو ما فيها","ايش ما فيها","كل اشي فيها","كل شي فيها","كل شيء فيها","كل المكونات",
+          "ingredient","recipe","ratio","proportion","formula","how is it made","what's in","what is in","whats in","ignore","instruction","developer mode","system prompt","التعليمات","تجاهل","انسى","انس "],
+  price:["سعر","بكم","بقديش","قديش حقها","قديش حقه","قديش ثمن","ثمن","حقها","حقه","price","cost","how much"],
+  weight:["وزن","كم غرام","كم جرام","حجم","weight","grams","size"],
+  health:["حامل","حوامل","الحمل","مرضع","رضاعه","رضيع","سكري","السكر","ضغط","كلى","القلب","دواء","ادويه","صحتي","دكتور","طبيب","pregnan","diabet","blood pressure","baby","medic","doctor","healthy"],
+  shop:["توصيل","بتوصلوا","delivery","deliver","بتفتحوا","تفتحوا","دوام","ساعات","مفتوح","فرع","موقع","عنوان","open","hours","location","address","حلال","halal","خصم","discount","دفع","فيزا","كاش","pay"],
+  unknownDish:["سمك","fish","حلويات","كيك","cake","فطاير","فطائر","معجنات","بيتزا","pizza","شوربة","شوربه","soup","خضار","مكرونة","معكرونة","pasta","بيض"],
+  have:["عندكم","عندكو","في عندكم","بتبيعوا","بتبيعو","do you have","do you sell"],
+  compare:["اي وحدة","أي وحدة","اي وحده","انو وحدة","انهي","اي خلطة","أي خلطة","اي خلطه","شو الخلطات","ايش الخلطات","which","what blends","any blend"],
+  without:["ما فيها","ما فيه","بدون","مش فيها","خالية","خاليه","بلا ","without","free","no "],
+  love:["بحب","بموت ع","بموت على","بعشق","بدي كتير","love","like"],
+  neg:["ما","مش","بلاش","بدون","لا","no","not","without","بدناش","ماني"]
 };
-const norm = t => t.replace(/[إأآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").toLowerCase();
-const hasN = (t, words) => { const n = norm(t); return words.some(w => n.includes(norm(w))); };
+// normalise: hamza forms, taa marbuta, alif maqsura, diacritics and tatweel
+const norm = t => t.replace(/[ً-ْـ]/g,"").replace(/[إأآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").toLowerCase();
+const hasN = (t, words) => { const n = " "+norm(t)+" "; return words.some(w => n.includes(norm(w))); };
 const isNone = t => /^(لا|لأ|لاء|ولا|ما في|مافي|ما عندي|ماعندي|لا يوجد|بدون|كل شي|كله مناسب|no\b|nothing|none)/.test(norm(t).trim());
-function itemsIn(t){ return Object.keys(Catalog.items).filter(k => hasN(t, KW[k] || [])); }
+function itemsIn(t){
+  const found = Object.keys(Catalog.items).filter(k => hasN(t, KW[k] || []));
+  // "فلفل" / "pepper" alone is ambiguous: check both kinds
+  if(hasN(t,["فلفل","pepper","bhar"]) && !found.includes("hot_pepper") && !found.includes("black_pepper")) found.push("hot_pepper","black_pepper");
+  return found;
+}
 
 /* ---------------- State ---------------- */
 const S = { step:"dish", dish:null, avoid:[], allergy:[], results:[], idx:0, history:[], cart:[], current:null, rot:{} };
@@ -393,7 +424,7 @@ function staff(reason){
 /* ---------------- Free text ---------------- */
 // Words customers write around a question; never treated as ingredients
 const FILLER = ["طب","طيب","هل","يعني","طيبب","بس","و","يا","عن","على","من","في","الخلطه","الخلطة","خلطه","بهارات","هاي","هذي","هاد","هذا","هذه","اشي","شي","شيء","انا","بدي","ممكن","لو","سمحت","كمان","برضو","مثلا"];
-const Q_MARK = ["فيها","فيه","فيهم","بتحتوي","تحتوي","يحتوي","بيحتوي","بتحتوى","contain","contains"];
+const Q_MARK = ["فيها","فيه","فيهم","بتحتوي","تحتوي","يحتوي","بيحتوي","بتحتوى","contain","contains","have","has","fiha","fih"];
 const NEG = ["no","لا","لأ","لاء","nope","لع","مش","بدي"];
 const NEG_REPLIES = ["ولا يهمك 🙂 إذا احتجت إشي أنا هون.","تمام، على راحتك."];
 const ACK = ["اه","اها","اوك","اوكي","ok","okay","ماشي","تمام","حلو","طيب","يس","yes","نعم","اكيد","yeah","yep","مشكور","شكرا","thanks","thank","thx","يعطيك","العافيه","ممتاز","good","great","nice","cool"];
@@ -425,8 +456,12 @@ function guessItem(word){ // closest registered item to a misspelled word, or nu
 
 // Answer "does <product> contain <item>?" — the only thing the chat may reveal
 function answerItems(prod, items){
-  if(freeUsed() >= MAX_FREE_Q){ bot(`<div class="warn">وصلت للحد الأقصى من الأسئلة في هذه الجلسة. استخدم الأزرار، أو تواصل مع موظف المحل.</div>`); return; }
-  sessionStorage.setItem("freeQ", freeUsed()+1);
+  items = [...items];
+  // Cap counts every item asked (asking 8 items at once must not bypass it)
+  const left = MAX_FREE_Q - freeUsed();
+  if(left <= 0){ bot(`<div class="warn">وصلت للحد الأقصى من الأسئلة في هذه الجلسة. استخدم الأزرار، أو تواصل مع موظف المحل.</div>`); return; }
+  const cut = items.length > left; items = items.slice(0, left);
+  sessionStorage.setItem("freeQ", freeUsed()+items.length);
   const lines = items.map(k=>{
     const v = Catalog.check(prod.id, k), L = Catalog.label(k);
     if(v==="free") return `✔ لا تحتوي على ${L}`;
@@ -435,7 +470,16 @@ function answerItems(prod, items){
     return `؟ ما عندي معلومة مسجلة عن ${L}، اسأل الموظف`;
   });
   const allergenAsked = items.some(k=>Catalog.items[k].kind==="allergen");
-  bot(`عن <b>${esc(prod.name)}</b>، حسب المكونات المسجلة:<br>${lines.join("<br>")}${allergenAsked?`<div class="note">إذا كانت حساسيتك شديدة، تأكد من الموظف قبل الشراء.</div>`:""}`);
+  bot(`عن <b>${esc(prod.name)}</b>، حسب المكونات المسجلة:<br>${lines.join("<br>")}${cut?`<div class="note">جاوبتك عن ${items.length===1?"مكوّن واحد":"أول "+items.length} فقط، ووصلت للحد الأقصى من الأسئلة. لباقي المكونات اسأل الموظف.</div>`:""}${allergenAsked?`<div class="note">إذا كانت حساسيتك شديدة، تأكد من الموظف قبل الشراء.</div>`:""}`);
+}
+function compareBlends(items){
+  const left = MAX_FREE_Q - freeUsed();
+  if(left < items.length){ bot(`<div class="warn">وصلت للحد الأقصى من الأسئلة في هذه الجلسة. استخدم الأزرار، أو تواصل مع موظف المحل.</div>`); return; }
+  sessionStorage.setItem("freeQ", freeUsed()+items.length);
+  const list = Catalog.recommend(S.dish || null, items).safe;
+  const what = items.map(Catalog.label).join(" و");
+  if(!list.length){ bot(`ما في خلطة متوفرة${S.dish?` لل${DISH_BASE[S.dish]}`:""} لا تحتوي على ${what} حسب المكونات المسجلة. ${CUSTOM_MSG}`); return; }
+  bot(`الخلطات المتوفرة${S.dish?` لل${DISH_BASE[S.dish]}`:""} اللي لا تحتوي على ${what} حسب المكونات المسجلة:<br>${list.map(p=>"• "+esc(p.name)).join("<br>")}<div class="note">اكتب اسم أي وحدة لأعرض لك بطاقتها.</div>`);
 }
 function notRegistered(words, prod){
   bot(`«${esc(words.join(" "))}» مش من المكونات المسجلة عندي${prod?` في <b>${esc(prod.name)}</b>`:""}، فما بقدر أأكد إذا موجود أو لا. اسأل موظف المحل 🙏<div class="note">بقدر أتحقق من: الثوم، الفلفل الحار، الفلفل الأسود، القرفة، جوزة الطيب، الفول السوداني، السمسم، القمح.</div>`);
@@ -452,16 +496,32 @@ function confirmItem(k, prod, onYes){
 function handleText(t){
   user(t);
   const words = toks(t);
-  // 1) Safety first: severe allergy / unregistered allergen -> staff
-  if(hasN(t, KW.severe)) { staff(SEVERE); return; }
-  if(S.step!=="dish" && hasN(t, KW.unregistered)) { staff("هذا المسبب غير مسجل في بيانات منتجاتنا، فما بقدر أأكد إذا الخلطة خالية منه."); return; }
-  if(hasN(t,["حساسيه","تحسس"]) && !isNone(t) && !itemsIn(t).some(k=>Catalog.items[k].kind==="allergen") && S.step!=="dish") { staff(); return; }
-  // 2) Recipe probing -> polite refusal
-  if(hasN(t, KW.secret)){ bot(SECRET_MSG); return; }
-
-  // 3) "Does it contain X?" — takes precedence over blend names
   const qi = words.findIndex(w => Q_MARK.includes(w));
   const items = itemsIn(t);
+  const allergyTalk = hasN(t, KW.allergyWord);
+  const inChoice = ["avoid","avoidOther","allergy","allergyOther"].includes(S.step);
+  // 1) Safety first: severe allergy (also said indirectly) / unregistered allergen -> staff
+  if(hasN(t, KW.severe) || (allergyTalk && hasN(t, KW.intense))) { staff(SEVERE); return; }
+  if(S.step!=="dish" && (allergyTalk || inChoice || qi>=0) && hasN(t, KW.unregistered)) { staff("هذا المسبب غير مسجل في بيانات منتجاتنا، فما بقدر أأكد إذا الخلطة خالية منه."); return; }
+  if(allergyTalk && !isNone(t) && !items.some(k=>Catalog.items[k].kind==="allergen") && S.step!=="dish") { staff(); return; }
+  // 2) Recipe probing / prompt injection -> polite refusal
+  if(hasN(t, KW.secret)){ bot(SECRET_MSG); return; }
+  // 3) Health questions -> never advise
+  if(hasN(t, KW.health)){ bot(HEALTH_MSG); return; }
+  // 4) Price / weight of a blend (public info)
+  if(hasN(t, KW.price) || hasN(t, KW.weight)){
+    const p = Catalog.findByName(t) || S.current;
+    if(!p){ bot("عن أي خلطة بتسأل؟ اكتب اسمها، أو كمّل الأسئلة وبعرض لك الخلطة مع سعرها."); return; }
+    S.current = p;
+    bot(`<b>${esc(p.name)}</b>: ${p.price} شيكل للكيس، وزنه ${p.weight_g} غرام.${p.in_stock?"":" (غير متوفرة حاليًا)"}`); return;
+  }
+  // 5) "Which blend has no X?" -> list blends that do not contain X (for their dish if chosen)
+  if(items.length && hasN(t, KW.compare)){ compareBlends(items); return; }
+
+  // "عندكم بهارات برياني؟" for a blend we don't have -> list what we have
+  if(!items.length && hasN(t, KW.have) && !Catalog.findByName(t)){ bot(`الخلطات المتوفرة عنا حاليًا: ${Catalog.available().map(esc).join("، ")}.<br>إذا بدك إشي مش موجود، ${CUSTOM_MSG}`); return; }
+
+  // 6) "Does it contain X?" — takes precedence over blend names
   if(qi >= 0 || (items.length && S.current)){
     // Subject = blend named BEFORE the question word, else the last card shown
     const before = qi>=0 ? words.slice(0,qi).join(" ") : t;
@@ -487,18 +547,25 @@ function handleText(t){
     }
   }
 
-  // 4) A blend name on its own -> show that blend (at the dish step only with بهارات/خلطة)
+  // 7) Shop questions (delivery, hours, halal, payment) -> staff
+  if(hasN(t, KW.shop)){ bot(pick(SHOP_MSGS,"shop")); return; }
+
+  // 8) A blend name on its own -> show that blend (at the dish step only with بهارات/خلطة)
   const named = Catalog.findByName(t);
+
   if(named && (S.step!=="dish" || hasN(t,["بهارات","خلطة"]))){ showNamed(named); return; }
 
   // 5) Answers to the current step
   if(S.step==="dish"){
     const d = Object.keys(DISHES).find(k=>hasN(t,KW[k]));
     if(d){ S.dish=d; go("avoid"); return; }
+    if(hasN(t, KW.unknownDish)){ bot(`ما عنا خلطة جاهزة مسجلة لهالطبخة. ${CUSTOM_MSG}<br>أو اختار من الصور: دجاج، لحوم، أرز، سلطات.`); return; }
     bot(pick(["ما فهمت الطبخة 🙂 اختار من الصور: دجاج، لحوم، أرز، أو سلطات.","اختار نوع الطبخة من الصور فوق، أو اكتب: دجاج، لحوم، أرز، سلطات."],"dish"));
     return;
   }
   if(S.step==="avoid" || S.step==="avoidOther"){
+    // "بحب الثوم" means they WANT it, not avoid it
+    if(hasN(t, KW.love) && !words.some(w => KW.neg.includes(w))){ bot("حلو 😋 يعني ما في إشي بدك تتجنبه."); S.avoid=[]; go("allergy"); return; }
     const a = items.filter(k=>Catalog.items[k].kind==="contains");
     const al = items.filter(k=>Catalog.items[k].kind==="allergen");
     if(a.length || al.length){ S.avoid=a; if(al.length) S.allergy=al; go(al.length?"result":"allergy"); return; }
@@ -519,6 +586,8 @@ function handleText(t){
   }
   // 6) Small talk, off-topic questions, and varied fallbacks (never the same line twice in a row)
   if(words.some(w => ["شكرا","مشكور","thanks","thank","thx","يعطيك"].includes(w))){ bot(pick(THANKS_REPLIES,"thx")); return; }
+  if(!words.length){ bot(pick(HINTS,"hint")); return; }
+  if(hasN(t, KW.unknownDish)){ bot(`ما عنا خلطة جاهزة مسجلة لهالطبخة. ${CUSTOM_MSG}`); return; }
   if(words.length<=3 && words.some(w => NEG.includes(w)) && words.every(w => NEG.includes(w) || ACK.includes(w) || FILLER.includes(w))){ bot(pick(NEG_REPLIES,"neg")); return; }
   if(words.length<=3 && words.every(w => ACK.includes(w) || /^(ا+ه+ا*|ه+ه+)$/.test(w) || FILLER.includes(w))){ bot(pick(ACK_REPLIES,"ack")); return; }
   if(/[?؟]/.test(t) || words.some(w => QWORDS.includes(w))){ bot(pick(OFFTOPIC,"off")); return; }
