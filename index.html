@@ -253,11 +253,11 @@ const KW = {
 };
 const norm = t => t.replace(/[إأآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").toLowerCase();
 const hasN = (t, words) => { const n = norm(t); return words.some(w => n.includes(norm(w))); };
-const isNone = t => /^(لا|لأ|لاء|ولا|ما في|مافي|ما عندي|ماعندي|لا يوجد|بدون|كل شي|كله مناسب)/.test(norm(t).trim());
+const isNone = t => /^(لا|لأ|لاء|ولا|ما في|مافي|ما عندي|ماعندي|لا يوجد|بدون|كل شي|كله مناسب|no\b|nothing|none)/.test(norm(t).trim());
 function itemsIn(t){ return Object.keys(Catalog.items).filter(k => hasN(t, KW[k] || [])); }
 
 /* ---------------- State ---------------- */
-const S = { step:"dish", dish:null, avoid:[], allergy:[], results:[], idx:0, history:[], cart:[] };
+const S = { step:"dish", dish:null, avoid:[], allergy:[], results:[], idx:0, history:[], cart:[], current:null, rot:{} };
 const $ = s => document.querySelector(s);
 const chat = $("#chat");
 
@@ -359,6 +359,7 @@ function showResult(){
 
 function renderProduct(given){
   const p = given || S.results[S.idx];
+  S.current = p; // questions like "فيها ثوم؟" are about the last card shown
   const lines = ["مناسبة " + p.dishes.map((d,i)=>(i?"وال":"لل")+DISH_BASE[d]).join(" ")];
   [...S.avoid, ...S.allergy].forEach(k=> lines.push(`لا تحتوي على ${Catalog.label(k)} حسب المكونات المسجلة`));
   if(!S.avoid.length && !S.allergy.length) lines.push("مذاق غني ومميز");
@@ -375,7 +376,7 @@ function renderProduct(given){
     ${S.allergy.length?`<div class="note">إذا كانت حساسيتك شديدة، تأكد من الموظف قبل الشراء.</div>`:""}
     <div class="actions">
       <button class="btn block add">🛒 أضفها إلى سلتك</button>
-      ${!given && S.results.length>1?`<button class="btn ghost more">اقترح خلطة ثانية (${S.idx+1}/${S.results.length})</button>`:""}
+      ${!given && S.results.length>1?`<div class="note" style="text-align:center">الخيار ${S.idx+1} من ${S.results.length}</div><button class="btn ghost more">اقترح خلطة ثانية</button>`:""}
     </div>`);
   card.querySelector(".add").onclick = ()=>{ S.cart.push(p); finish(p); };
   const more = card.querySelector(".more"); if(more) more.onclick = ()=>{ more.disabled=true; S.idx=(S.idx+1)%S.results.length; user("اقترح خلطة ثانية"); renderProduct(); };
@@ -390,45 +391,111 @@ function staff(reason){
 }
 
 /* ---------------- Free text ---------------- */
+// Words customers write around a question; never treated as ingredients
+const FILLER = ["طب","طيب","هل","يعني","طيبب","بس","و","يا","عن","على","من","في","الخلطه","الخلطة","خلطه","بهارات","هاي","هذي","هاد","هذا","هذه","اشي","شي","شيء","انا","بدي","ممكن","لو","سمحت","كمان","برضو","مثلا"];
+const Q_MARK = ["فيها","فيه","فيهم","بتحتوي","تحتوي","يحتوي","بيحتوي","بتحتوى","contain","contains"];
+const NEG = ["no","لا","لأ","لاء","nope","لع","مش","بدي"];
+const NEG_REPLIES = ["ولا يهمك 🙂 إذا احتجت إشي أنا هون.","تمام، على راحتك."];
+const ACK = ["اه","اها","اوك","اوكي","ok","okay","ماشي","تمام","حلو","طيب","يس","yes","نعم","اكيد","yeah","yep","مشكور","شكرا","thanks","thank","thx","يعطيك","العافيه","ممتاز","good","great","nice","cool"];
+const QWORDS = ["هل","ممكن","بزبط","بيزبط","بصير","بينفع","كيف","وين","ليش","قديش","ايمت","متى","شو","ايش","how","can","why","where","when","what"];
+const ACK_REPLIES = ["تمام 👌 إذا عندك سؤال عن أي خلطة أنا هون.","على راحتك 🙂","أكيد! بدك أعرض لك خلطة ثانية؟ اضغط «اقترح خلطة ثانية».","👍 وإذا بدك تتأكد من مكوّن معيّن، اسألني «فيها ...؟»"];
+const THANKS_REPLIES = ["العفو، صحتين وعافية 🌿","تسلم! إذا خلصت اضغط «أضفها إلى سلتك».","بالخدمة دائمًا 🙏"];
+const HINTS = ["بتقدر تسألني مثلاً: <i>«فيها ثوم؟»</i> أو <i>«بهارات مقلوبة فيها سمسم؟»</i>.","ما فهمت عليك تمامًا 🙂 جرّب تكتب اسم خلطة، أو اسأل عن مكوّن: <i>«فيها قرفة؟»</i>","إذا بدك تتأكد من مسبب حساسية، اكتب مثلاً <i>«فيها قمح؟»</i>، ولأي شي ثاني الموظف بيساعدك."];
+const OFFTOPIC = ["هذا سؤال الموظف بيجاوبك عليه أحسن مني 🙂 أنا بقدر أساعدك باختيار الخلطة والتأكد من المكونات المسجلة.","سؤال حلو، بس جوابه عند موظف المحل. أنا مختص بالخلطات ومكوناتها المسجلة فقط."];
+const pick = (list, key) => { S.rot[key] = ((S.rot[key] ?? -1) + 1) % list.length; return list[S.rot[key]]; };
+
+const stripW = w => w.replace(/^(و|ف)(?=..)/,"").replace(/^(ب|ل)(?=ال)/,"").replace(/^ال(?=..)/,"");
+const toks = t => norm(t).replace(/[^\u0621-\u064Aa-z\s]/g," ").split(/\s+/).filter(Boolean);
+
+// One-word spellings we accept for each registered item (for typo detection)
+const VOCAB = (() => { const v = {}; Object.keys(Catalog.items).forEach(k => (KW[k]||[]).forEach(w => { if(!w.includes(" ")) v[norm(w)] = k; })); return v; })();
+function osa(a,b){ // edit distance with swaps
+  const d = Array.from({length:a.length+1},(_,i)=>[i, ...Array(b.length).fill(0)]); for(let j=0;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++){
+    const c = a[i-1]===b[j-1]?0:1; d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+c);
+    if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  } return d[a.length][b.length];
+}
+function guessItem(word){ // closest registered item to a misspelled word, or null
+  const w = stripW(word); if(w.length<3) return null;
+  let best=null, bd=9;
+  for(const [v,k] of Object.entries(VOCAB)){ const dd = osa(w, stripW(v)); if(dd<bd){ bd=dd; best=k; } }
+  return bd <= (w.length>=4 ? 2 : 1) ? best : null;
+}
+
+// Answer "does <product> contain <item>?" — the only thing the chat may reveal
+function answerItems(prod, items){
+  if(freeUsed() >= MAX_FREE_Q){ bot(`<div class="warn">وصلت للحد الأقصى من الأسئلة في هذه الجلسة. استخدم الأزرار، أو تواصل مع موظف المحل.</div>`); return; }
+  sessionStorage.setItem("freeQ", freeUsed()+1);
+  const lines = items.map(k=>{
+    const v = Catalog.check(prod.id, k), L = Catalog.label(k);
+    if(v==="free") return `✔ لا تحتوي على ${L}`;
+    if(v==="contains") return `✖ تحتوي على ${L}`;
+    if(v==="risk") return `⚠️ لا تحتوي على ${L}، لكن فيها خطر تلوث من ${L} (تُحضَّر في نفس المكان). ${STAFF_MSG}`;
+    return `؟ ما عندي معلومة مسجلة عن ${L}، اسأل الموظف`;
+  });
+  const allergenAsked = items.some(k=>Catalog.items[k].kind==="allergen");
+  bot(`عن <b>${esc(prod.name)}</b>، حسب المكونات المسجلة:<br>${lines.join("<br>")}${allergenAsked?`<div class="note">إذا كانت حساسيتك شديدة، تأكد من الموظف قبل الشراء.</div>`:""}`);
+}
+function notRegistered(words, prod){
+  bot(`«${esc(words.join(" "))}» مش من المكونات المسجلة عندي${prod?` في <b>${esc(prod.name)}</b>`:""}، فما بقدر أأكد إذا موجود أو لا. اسأل موظف المحل 🙏<div class="note">بقدر أتحقق من: الثوم، الفلفل الحار، الفلفل الأسود، القرفة، جوزة الطيب، الفول السوداني، السمسم، القمح.</div>`);
+}
+// Never guess on a typo: ask "did you mean X?" with buttons
+function confirmItem(k, prod, onYes){
+  bot(`قصدك <b>${Catalog.label(k)}</b>؟`);
+  const o = el("div","options"); const row = el("div","chips");
+  const y = el("button","opt small",`نعم، ${Catalog.label(k)}`); y.onclick=()=>{ user(`نعم، ${Catalog.label(k)}`); disableOld(); onYes(); };
+  const n = el("button","opt small","لا"); n.onclick=()=>{ user("لا"); disableOld(); bot("تمام، اكتب اسم المكوّن مرة ثانية، أو اسأل الموظف."); };
+  row.append(y,n); o.appendChild(row); block(o);
+}
+
 function handleText(t){
   user(t);
-  // 1) Severe allergy -> staff, always first
+  const words = toks(t);
+  // 1) Safety first: severe allergy / unregistered allergen -> staff
   if(hasN(t, KW.severe)) { staff(SEVERE); return; }
-  // Allergen we have no data for (nuts, dairy, eggs...) -> never guess, send to staff
   if(S.step!=="dish" && hasN(t, KW.unregistered)) { staff("هذا المسبب غير مسجل في بيانات منتجاتنا، فما بقدر أأكد إذا الخلطة خالية منه."); return; }
   if(hasN(t,["حساسيه","تحسس"]) && !isNone(t) && !itemsIn(t).some(k=>Catalog.items[k].kind==="allergen") && S.step!=="dish") { staff(); return; }
-
-  // 2) Yes/no question about a specific item on the current (or named) product -> allowed answer
-  const items = itemsIn(t);
-  const named = Catalog.findByName(t);
-  const current = named || (S.step==="result" && S.results[S.idx]);
-  if(current && items.length){
-    // Session cap on free yes/no questions (each answer reveals one flag)
-    if(freeUsed() >= MAX_FREE_Q){ bot(`<div class="warn">وصلت للحد الأقصى من الأسئلة في هذه الجلسة. استخدم الأزرار، أو تواصل مع موظف المحل.</div>`); return; }
-    sessionStorage.setItem("freeQ", freeUsed()+1);
-    const lines = items.map(k=>{
-      const v = Catalog.check(current.id, k), L = Catalog.label(k);
-      if(v==="free") return `✔ لا تحتوي على ${L}`;
-      if(v==="contains") return `✖ تحتوي على ${L}`;
-      if(v==="risk") return `⚠️ لا تحتوي على ${L}، لكن فيها خطر تلوث من ${L} (تُحضَّر في نفس المكان). ${STAFF_MSG}`;
-      return `؟ ما عندي معلومة مسجلة عن ${L}، اسأل الموظف`;
-    });
-    const allergenAsked = items.some(k=>Catalog.items[k].kind==="allergen");
-    bot(`عن <b>${esc(current.name)}</b>، حسب المكونات المسجلة:<br>${lines.join("<br>")}${allergenAsked?`<div class="note">إذا كانت حساسيتك شديدة، تأكد من الموظف قبل الشراء.</div>`:""}`);
-    return;
-  }
-  // 2b) Customer typed a product name -> show that product, checked against their choices
-  // (at the dish step, "كفتة" or "مسخن" alone means the dish, unless they say بهارات/خلطة)
-  if(named && !hasN(t, KW.secret) && (S.step!=="dish" || hasN(t,["بهارات","خلطة"]))){ showNamed(named); return; }
-
-  // 3) Recipe probing -> polite refusal
+  // 2) Recipe probing -> polite refusal
   if(hasN(t, KW.secret)){ bot(SECRET_MSG); return; }
 
-  // 4) Answers to the current step
+  // 3) "Does it contain X?" — takes precedence over blend names
+  const qi = words.findIndex(w => Q_MARK.includes(w));
+  const items = itemsIn(t);
+  if(qi >= 0 || (items.length && S.current)){
+    // Subject = blend named BEFORE the question word, else the last card shown
+    const before = qi>=0 ? words.slice(0,qi).join(" ") : t;
+    const named = Catalog.findByName(before);
+    const prod = named || S.current;
+    if(named) S.current = named; // follow-up "فيها X؟" is about the blend they just named
+    // What is being asked about: words after the marker, or before it if nothing follows ("سمسم فيه؟")
+    let target = qi>=0 ? words.slice(qi+1) : [];
+    if(!target.length && qi>=0) target = words.slice(0,qi);
+    const nameWords = named ? toks(named.name).map(stripW) : [];
+    target = target.filter(w => !FILLER.includes(w) && !nameWords.includes(stripW(w)));
+    if(!prod){
+      if(S.step==="avoid"||S.step==="avoidOther"||S.step==="allergy"||S.step==="allergyOther"){ /* fall through to step answer */ }
+      else { bot("عن أي خلطة بتسأل؟ اكتب اسمها، مثل <i>«بهارات كبسة فيها ثوم؟»</i>"); return; }
+    } else {
+      if(items.length){ answerItems(prod, items); return; }
+      const guess = target.map(guessItem).find(Boolean);
+      if(guess){ confirmItem(guess, prod, ()=>answerItems(prod,[guess])); return; }
+      const pn = toks(prod.name).map(stripW);
+      if(target.length && target.every(w => pn.includes(stripW(w)))){ bot(`هذا اسم الخلطة نفسها: <b>${esc(prod.name)}</b> 🙂 تفاصيل تركيبتها سرّ المحل، بس بقدر أقلك إذا فيها مكوّن معيّن بدك تتجنبه.`); return; }
+      if(target.length){ notRegistered(target, prod); return; }
+      bot("شو المكوّن اللي بدك تتأكد منه؟ مثلاً <i>«فيها سمسم؟»</i>"); return;
+    }
+  }
+
+  // 4) A blend name on its own -> show that blend (at the dish step only with بهارات/خلطة)
+  const named = Catalog.findByName(t);
+  if(named && (S.step!=="dish" || hasN(t,["بهارات","خلطة"]))){ showNamed(named); return; }
+
+  // 5) Answers to the current step
   if(S.step==="dish"){
     const d = Object.keys(DISHES).find(k=>hasN(t,KW[k]));
     if(d){ S.dish=d; go("avoid"); return; }
-    bot("ما فهمت الطبخة 🙂 اختار من الصور: دجاج، لحوم، أرز، أو سلطات.");
+    bot(pick(["ما فهمت الطبخة 🙂 اختار من الصور: دجاج، لحوم، أرز، أو سلطات.","اختار نوع الطبخة من الصور فوق، أو اكتب: دجاج، لحوم، أرز، سلطات."],"dish"));
     return;
   }
   if(S.step==="avoid" || S.step==="avoidOther"){
@@ -436,6 +503,8 @@ function handleText(t){
     const al = items.filter(k=>Catalog.items[k].kind==="allergen");
     if(a.length || al.length){ S.avoid=a; if(al.length) S.allergy=al; go(al.length?"result":"allergy"); return; }
     if(isNone(t)){ S.avoid=[]; go("allergy"); return; }
+    const g = words.map(guessItem).find(Boolean);
+    if(g){ confirmItem(g, null, ()=>{ const isA = Catalog.items[g].kind==="allergen"; if(isA){ S.avoid=[]; S.allergy=[g]; go("result"); } else { S.avoid=[g]; go("allergy"); } }); return; }
     bot("هذا المكوّن مش مسجل عندي. بقدر أتحقق من: الثوم، الفلفل الحار، الفلفل الأسود، القرفة، جوزة الطيب. لغير هيك اسأل الموظف.");
     return;
   }
@@ -443,13 +512,17 @@ function handleText(t){
     const al = items.filter(k=>Catalog.items[k].kind==="allergen");
     if(al.length){ S.allergy=al; go("result"); return; }
     if(isNone(t)){ S.allergy=[]; go("result"); return; }
+    const g = words.map(guessItem).find(k => k && Catalog.items[k].kind==="allergen");
+    if(g){ confirmItem(g, null, ()=>{ S.allergy=[g]; go("result"); }); return; }
     staff(); // unknown allergy -> human
     return;
   }
-  if(S.step==="result"){
-    if(hasN(t,["شكرا","شكراً","تمام","خلص"])){ finish(null); return; }
-    bot("بتقدر تسألني مثلاً: <i>«فيها ثوم؟»</i> أو <i>«بهارات مقلوبة فيها سمسم؟»</i>، أو اكتب اسم خلطة لأعرضها لك، أو اضغط «أضفها إلى سلتك».");
-  }
+  // 6) Small talk, off-topic questions, and varied fallbacks (never the same line twice in a row)
+  if(words.some(w => ["شكرا","مشكور","thanks","thank","thx","يعطيك"].includes(w))){ bot(pick(THANKS_REPLIES,"thx")); return; }
+  if(words.length<=3 && words.some(w => NEG.includes(w)) && words.every(w => NEG.includes(w) || ACK.includes(w) || FILLER.includes(w))){ bot(pick(NEG_REPLIES,"neg")); return; }
+  if(words.length<=3 && words.every(w => ACK.includes(w) || /^(ا+ه+ا*|ه+ه+)$/.test(w) || FILLER.includes(w))){ bot(pick(ACK_REPLIES,"ack")); return; }
+  if(/[?؟]/.test(t) || words.some(w => QWORDS.includes(w))){ bot(pick(OFFTOPIC,"off")); return; }
+  bot(pick(HINTS,"hint"));
 }
 
 function showNamed(p){
@@ -468,7 +541,7 @@ function showNamed(p){
 
 /* ---------------- Navigation ---------------- */
 function show(id){ document.querySelectorAll(".screen").forEach(s=>s.classList.toggle("active", s.id===id)); }
-function restart(){ gen++; queue = Promise.resolve(); Object.assign(S,{step:null,dish:null,avoid:[],allergy:[],results:[],idx:0,history:[]}); chat.innerHTML=""; show("chatScreen"); go("dish",false); }
+function restart(){ gen++; queue = Promise.resolve(); Object.assign(S,{step:null,dish:null,avoid:[],allergy:[],results:[],idx:0,history:[],current:null,rot:{}}); chat.innerHTML=""; show("chatScreen"); go("dish",false); }
 function finish(p){ $("#cartBadge").textContent = S.cart.length ? `في سلتك: ${S.cart.map(x=>x.name).join("، ")}` : ""; show("thanks"); }
 function back(){
   const prev = S.history.pop();
